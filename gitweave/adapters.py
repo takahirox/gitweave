@@ -289,12 +289,14 @@ def normalize(provider, stdout, stderr="", returncode=0, structured=False):
                         if key in usage:
                             result.usage[key] = result.usage.get(key, 0) + usage[key]
                 elif kind in ("turn.failed", "error"):
-                    failed = True
+                    # Codex can recover from an error and still complete the turn.
+                    if kind == "turn.failed":
+                        failed = True
                     failure_event = event
                     error = event.get("error", {})
                     diagnostics.append(error.get("message") if isinstance(error, dict) else error)
                     diagnostics.append(event.get("message"))
-            if structured and not failed:
+            if structured and not failed and completed:
                 if not result.message:
                     raise ValueError("Required structured result is missing")
                 envelope = json.loads(result.message)
