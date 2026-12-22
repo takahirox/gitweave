@@ -23,6 +23,41 @@ class AdapterTests(unittest.TestCase):
                 self.assertEqual(result.raw_stdout, raw)
                 self.assertTrue(result.native["events"])
 
+    def test_codex_completed_turn_keeps_intermediate_errors(self):
+        events = [
+            {"type": "turn.started"},
+            {"type": "error", "message": "Reconnecting... 1/5 (Selected model is at capacity.)"},
+            {"type": "error", "message": "Temporary service interruption"},
+            {"type": "item.completed", "item": {"type": "agent_message",
+                                                "text": json.dumps({"message": "done", "data": {"ok": True}})}},
+            {"type": "turn.completed", "usage": {"output_tokens": 20}},
+        ]
+        raw = "\n".join(json.dumps(event) for event in events)
+        result = normalize("codex", raw, returncode=0, structured=True)
+        self.assertEqual(result.message, "done")
+        self.assertEqual(result.data, {"ok": True})
+        self.assertEqual(result.native["events"], events)
+        self.assertEqual(result.raw_stdout, raw)
+
+    def test_codex_errors_remain_diagnostics_on_provider_failure(self):
+        notice = {"type": "error", "message": "Connection lost"}
+        failed = {"type": "turn.failed", "error": {"message": "Usage limit reached"}}
+        completed = {"type": "turn.completed"}
+        for events, code, expected in [
+            ([notice, failed], 0, "Usage limit reached"),
+            ([notice], 0, "Connection lost"),
+            ([notice, completed], 1, "Connection lost"),
+            ([failed, completed], 0, "Usage limit reached"),
+        ]:
+            raw = "\n".join(json.dumps(event) for event in events)
+            with self.subTest(events=events, code=code), self.assertRaises(Failure) as raised:
+                normalize("codex", raw, returncode=code, structured=True)
+            failure = raised.exception
+            self.assertEqual(failure.kind, "provider")
+            self.assertTrue(failure.retryable)
+            self.assertEqual(str(failure), expected)
+            self.assertEqual(failure.result.native, {"events": events, "returncode": code})
+
     def test_failure_text_does_not_override_retryability(self):
         messages = ("usage limit", "usage_limit", "quota", "rate_limit", "rate limit",
                     "insufficient credits", "out of credits", "hit your limit",
@@ -59,6 +94,19 @@ class AdapterTests(unittest.TestCase):
             normalize("codex", '{"type":"thread.started"}', stderr="quota")
         self.assertEqual(raised.exception.kind, "provider")
         self.assertTrue(raised.exception.retryable)
+
+    def test_incomplete_structured_codex_failure_depends_on_error_event(self):
+        started = {"type": "thread.started"}
+        for events, kind, retryable in [
+            ([started], "protocol", False),
+            ([started, {"type": "error", "message": "Connection lost"}], "provider", True),
+        ]:
+            raw = "\n".join(json.dumps(event) for event in events)
+            with self.subTest(events=events):
+                with self.assertRaises(Failure) as raised:
+                    normalize("codex", raw, returncode=0, structured=True)
+                self.assertEqual(raised.exception.kind, kind)
+                self.assertEqual(raised.exception.retryable, retryable)
 
     def test_native_failure_diagnostics_take_precedence(self):
         cases = [
