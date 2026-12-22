@@ -296,7 +296,10 @@ def normalize(provider, stdout, stderr="", returncode=0, structured=False):
                     error = event.get("error", {})
                     diagnostics.append(error.get("message") if isinstance(error, dict) else error)
                     diagnostics.append(event.get("message"))
-            if structured and not failed and completed:
+            # An unrecovered error takes precedence over a missing structured result.
+            if not completed and failure_event is not None:
+                failed = True
+            if structured and not failed:
                 if not result.message:
                     raise ValueError("Required structured result is missing")
                 envelope = json.loads(result.message)

@@ -95,6 +95,19 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(raised.exception.kind, "provider")
         self.assertTrue(raised.exception.retryable)
 
+    def test_incomplete_structured_codex_failure_depends_on_error_event(self):
+        started = {"type": "thread.started"}
+        for events, kind, retryable in [
+            ([started], "protocol", False),
+            ([started, {"type": "error", "message": "Connection lost"}], "provider", True),
+        ]:
+            raw = "\n".join(json.dumps(event) for event in events)
+            with self.subTest(events=events):
+                with self.assertRaises(Failure) as raised:
+                    normalize("codex", raw, returncode=0, structured=True)
+                self.assertEqual(raised.exception.kind, kind)
+                self.assertEqual(raised.exception.retryable, retryable)
+
     def test_native_failure_diagnostics_take_precedence(self):
         cases = [
             ("codex", [{"type": "error", "message": "Reconnecting"},
