@@ -488,6 +488,39 @@ class RuntimeTests(unittest.TestCase):
         for attempt in stored["attempts"]:
             self.assertEqual(self.note(run, attempt["commit"])["status"], attempt["status"])
 
+    def test_stray_files_beside_worktree_are_removed_and_excluded_from_checkpoint(self):
+        parents = []
+        def work(n, c, w):
+            parents.append(w.parent)
+            if n["instruction"] == "first":
+                (w / "artifact").write_text("saved")
+                stray = w.parent / "stray"
+                stray.mkdir()
+                (stray / "file").write_text("temporary")
+            else:
+                self.assertEqual((w / "artifact").read_text(), "saved")
+            return Result()
+
+        run = self.runtime({"a": node("first"), "b": node()}, ["a", "b"], work)
+        record = run.run()
+        self.assertEqual(record["status"], "completed", record.get("failure"))
+        first, second = record["attempts"]
+        self.assertEqual([first["status"], second["status"]], ["completed", "completed"])
+        self.assertFalse(parents[0].exists())
+        self.assertEqual(git(self.repo, "ls-tree", "-r", "--name-only", first["commit"]), "artifact")
+
+    def test_failed_attempt_removes_stray_directory_and_preserves_failure(self):
+        parents = []
+        def work(n, c, w):
+            parents.append(w.parent)
+            (w.parent / "stray").mkdir()
+            raise Failure("provider", "execution failed")
+
+        record = self.runtime({"a": node()}, ["a"], work).run()
+        self.assertEqual(record["status"], "failed")
+        self.assertEqual(record["failure"], {"kind": "provider", "message": "execution failed"})
+        self.assertFalse(parents[0].exists())
+
     def test_storage_failure_still_cleans_workspace(self):
         for operation in ("retain", "empty"):
             with self.subTest(operation=operation):

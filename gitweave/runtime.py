@@ -7,6 +7,7 @@ import json
 import logging
 import re
 from pathlib import Path
+import shutil
 import tempfile
 import sys
 import time
@@ -352,7 +353,7 @@ class Runtime:
                 try:
                     if workspace is not None and workspace.exists():
                         self.git.remove_worktree(workspace)
-                    temp.rmdir()
+                    shutil.rmtree(temp)
                 except Exception as cleanup:
                     if primary_error is None:
                         raise
